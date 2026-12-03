@@ -1,0 +1,444 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CloudJanitor Dashboard</title>
+
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: #f1f5f9;
+            color: #1e293b;
+        }
+
+        header {
+            background: #0f172a;
+            color: white;
+            padding: 25px 40px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        header h1 {
+            margin: 0;
+        }
+
+        header p {
+            color: #cbd5e1;
+            margin-bottom: 0;
+        }
+
+        main {
+            max-width: 1200px;
+            margin: auto;
+            padding: 30px;
+        }
+
+        button {
+            background: #2563eb;
+            color: white;
+            border: none;
+            padding: 12px 20px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 15px;
+        }
+
+        button:hover {
+            background: #1d4ed8;
+        }
+
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .cards {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 20px;
+            margin: 25px 0;
+        }
+
+        .card, .panel {
+            background: white;
+            padding: 25px;
+            border-radius: 10px;
+            box-shadow: 0 2px 6px #00000012;
+        }
+
+        .card h3 {
+            color: #64748b;
+            margin-top: 0;
+        }
+
+        .card h2 {
+            font-size: 32px;
+            margin-bottom: 0;
+        }
+
+        #totalCost {
+            color: #dc2626;
+        }
+
+        .panel {
+            overflow-x: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 20px;
+        }
+
+        th, td {
+            padding: 14px;
+            text-align: left;
+            border-bottom: 1px solid #e2e8f0;
+        }
+
+        th {
+            background: #0f172a;
+            color: white;
+        }
+
+        #message {
+            background: #e0e7ff;
+            padding: 15px;
+            border-radius: 6px;
+            margin: 20px 0;
+        }
+
+        footer {
+            text-align: center;
+            padding: 25px;
+            color: #64748b;
+        }
+    </style>
+</head>
+
+<body>
+
+<header>
+    <div>
+        <h1>CloudJanitor</h1>
+        <p>AWS Resource and Cost Monitoring</p>
+    </div>
+
+    <div>
+        <button id="loginButton" onclick="login()">Login</button>
+        <button id="logoutButton" onclick="logout()" hidden>Logout</button>
+    </div>
+</header>
+
+<main>
+    <h2>Resource Dashboard</h2>
+
+    <p>
+        Find unused AWS resources and review possible
+        savings before unnecessary charges build up.
+    </p>
+
+    <button id="scanButton" onclick="scanResources()" disabled>
+        Scan AWS Resources
+    </button>
+
+    <div id="message">Please log in to scan your AWS resources.</div>
+
+    <div class="cards">
+        <div class="card">
+            <h3>Unused Resources</h3>
+            <h2 id="resourceCount">--</h2>
+        </div>
+
+        <div class="card">
+            <h3>Estimated Monthly Cost</h3>
+            <h2 id="totalCost">--</h2>
+        </div>
+
+        <div class="card">
+            <h3>AWS Region</h3>
+            <h2>us-east-1</h2>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2>Resources Found</h2>
+        <p id="lastScan">Last scan: Not yet scanned</p>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>Resource ID</th>
+                    <th>Resource Type</th>
+                    <th>Status</th>
+                    <th>Size (GB)</th>
+                    <th>Monthly Cost</th>
+                    <th>Recommendation</th>
+                </tr>
+            </thead>
+
+            <tbody id="resourceTable">
+                <tr>
+                    <td colspan="6">No scan results available.</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</main>
+
+<footer>
+    CloudJanitor | CS 446 Final Project | Matthew Castulo
+</footer>
+
+<script>
+    const COGNITO_DOMAIN =
+        "https://YOUR_COGNITO_DOMAIN";
+
+    const CLIENT_ID =
+        "YOUR_COGNITO_CLIENT_ID";
+
+    const REDIRECT_URI =
+        "https://YOUR_CLOUDFRONT_DOMAIN";
+
+    const API_URL =
+        "https://YOUR_API_GATEWAY_ENDPOINT/scan";
+
+    let accessToken = sessionStorage.getItem("access_token");
+    let expiresAt = Number(sessionStorage.getItem("expires_at") || 0);
+
+    function setMessage(message) {
+        document.getElementById("message").textContent = message;
+    }
+
+    function isLoggedIn() {
+        return Boolean(accessToken && Date.now() < expiresAt);
+    }
+
+    function updateLoginStatus() {
+        const loggedIn = isLoggedIn();
+
+        document.getElementById("loginButton").hidden = loggedIn;
+        document.getElementById("logoutButton").hidden = !loggedIn;
+        document.getElementById("scanButton").disabled = !loggedIn;
+
+        setMessage(loggedIn
+            ? "Login successful. You can now scan your AWS resources."
+            : "Please log in to scan your AWS resources.");
+    }
+
+    function base64url(bytes) {
+        return btoa(String.fromCharCode(...bytes))
+            .replace(/\+/g, "-")
+            .replace(/\//g, "_")
+            .replace(/=/g, "");
+    }
+
+    async function login() {
+        const verifier = base64url(
+            crypto.getRandomValues(new Uint8Array(32))
+        );
+
+        const state = base64url(
+            crypto.getRandomValues(new Uint8Array(32))
+        );
+
+        const hash = await crypto.subtle.digest(
+            "SHA-256",
+            new TextEncoder().encode(verifier)
+        );
+
+        const challenge = base64url(new Uint8Array(hash));
+
+        sessionStorage.setItem("code_verifier", verifier);
+        sessionStorage.setItem("oauth_state", state);
+
+        const params = new URLSearchParams({
+            client_id: CLIENT_ID,
+            response_type: "code",
+            scope: "openid email",
+            redirect_uri: REDIRECT_URI,
+            code_challenge_method: "S256",
+            code_challenge: challenge,
+            state: state
+        });
+
+        window.location.href =
+            COGNITO_DOMAIN + "/oauth2/authorize?" + params;
+    }
+
+    async function handleCallback() {
+        const params = new URLSearchParams(window.location.search);
+        const code = params.get("code");
+
+        if (params.has("error")) {
+            history.replaceState({}, "", window.location.pathname);
+            setMessage("Login failed. Please try again.");
+            return;
+        }
+
+        if (!code) {
+            updateLoginStatus();
+            return;
+        }
+
+        const verifier = sessionStorage.getItem("code_verifier");
+        const expectedState = sessionStorage.getItem("oauth_state");
+
+        sessionStorage.removeItem("code_verifier");
+        sessionStorage.removeItem("oauth_state");
+
+        history.replaceState({}, "", window.location.pathname);
+
+        if (!verifier || !expectedState ||
+            params.get("state") !== expectedState) {
+            setMessage("Login verification failed. Please log in again.");
+            return;
+        }
+
+        try {
+            const response = await fetch(
+                COGNITO_DOMAIN + "/oauth2/token",
+                {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/x-www-form-urlencoded"
+                    },
+                    body: new URLSearchParams({
+                        grant_type: "authorization_code",
+                        client_id: CLIENT_ID,
+                        code: code,
+                        redirect_uri: REDIRECT_URI,
+                        code_verifier: verifier
+                    })
+                }
+            );
+
+            if (!response.ok) {
+                throw new Error("Token request failed.");
+            }
+
+            const data = await response.json();
+
+            accessToken = data.access_token;
+            expiresAt = Date.now() + data.expires_in * 1000;
+
+            sessionStorage.setItem("access_token", accessToken);
+            sessionStorage.setItem("expires_at", String(expiresAt));
+
+            updateLoginStatus();
+
+        } catch (error) {
+            setMessage("Login failed: " + error.message);
+        }
+    }
+
+    function logout() {
+        sessionStorage.clear();
+        accessToken = null;
+        expiresAt = 0;
+
+        const params = new URLSearchParams({
+            client_id: CLIENT_ID,
+            logout_uri: REDIRECT_URI
+        });
+
+        window.location.href =
+            COGNITO_DOMAIN + "/logout?" + params;
+    }
+
+    async function scanResources() {
+        if (!isLoggedIn()) {
+            updateLoginStatus();
+            return;
+        }
+
+        const button = document.getElementById("scanButton");
+        button.disabled = true;
+
+        setMessage("Scanning AWS resources...");
+
+        try {
+            const response = await fetch(API_URL, {
+                method: "POST",
+                headers: {
+                    "Authorization": "Bearer " + accessToken,
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({})
+            });
+
+            if (!response.ok) {
+                throw new Error("API returned status " + response.status);
+            }
+
+            let data = await response.json();
+
+            if (typeof data.body === "string") {
+                data = JSON.parse(data.body);
+            }
+
+            document.getElementById("resourceCount").textContent =
+                data.resources_found;
+
+            document.getElementById("totalCost").textContent =
+                "$" + Number(data.estimated_monthly_cost).toFixed(2);
+
+            document.getElementById("lastScan").textContent =
+                "Last scan: " + new Date(data.scan_time).toLocaleString();
+
+            const table = document.getElementById("resourceTable");
+            table.replaceChildren();
+
+            const resources = data.resources || [];
+
+            if (resources.length === 0) {
+                const row = table.insertRow();
+                const cell = row.insertCell();
+                cell.colSpan = 6;
+                cell.textContent = "No unused resources found.";
+            }
+
+            for (const resource of resources) {
+                const row = table.insertRow();
+
+                const values = [
+                    resource.resource_id,
+                    resource.resource_type,
+                    resource.status,
+                    resource.size_gb ?? "N/A",
+                    "$" + Number(
+                        resource.estimated_monthly_cost
+                    ).toFixed(2),
+                    resource.recommendation
+                ];
+
+                for (const value of values) {
+                    row.insertCell().textContent = value ?? "N/A";
+                }
+            }
+
+            setMessage("CloudJanitor scan completed successfully.");
+
+        } catch (error) {
+            setMessage("Scan failed: " + error.message);
+        } finally {
+            button.disabled = !isLoggedIn();
+        }
+    }
+
+    handleCallback();
+</script>
+
+</body>
+</html>
+
